@@ -1,0 +1,142 @@
+body {
+  font-family: Arial, sans-serif;
+}
+
+h1 {
+  text-align: center;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  border: 1px solid #ddd;
+  padding: 8px;
+}
+
+th {
+  background-color: #f2f2f2;
+}
+
+form {
+  margin-bottom: 20px;
+}
+
+.favorite {
+  color: gold;
+}
+
+textarea {
+  vertical-align: middle;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+}
+
+.add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid #ddd;
+  padding: 8px;
+  width: 50%;
+  align-items: center;
+  justify-content: center;
+  margin-left: 25%;
+}
+
+.add-form h2 {
+  text-align: center;
+}
+
+.add-form button {
+  margin-top: 24px;
+  font-size: 16px;
+}
+
+.filter-form {
+  display: flex;
+  justify-content: space-between;
+  border: 1px solid #ddd;
+  padding: 8px;
+}
+
+.filter-form .status-filter {
+  display: flex;
+  gap: 64px;
+}
+
+.filter-form .date-filters {
+  display: flex;
+  gap: 16px;
+}
+
+.filter-form select {
+  width: 200px;
+}
+
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid #ddd;
+  padding: 8px;
+}
+
+.favorite-button {
+  background-color: transparent;
+  border: none;
+  font-size: 32px;
+  cursor: pointer;
+}
+
+.task-details {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 16px;
+  border: 2px solid #ddd;
+}
+
+.task-details h1 {
+  font-size: 24px;
+  text-align: center;
+}
+
+.task-details p {
+  margin: 10px 0;
+}
+
+.task-details a {
+  color: #000;
+  text-decoration: none;
+}
+
+.task-details a:hover {
+  text-decoration: underline;
+}
+
+.back-button {
+  display: inline-block;
+  margin-top: 20px;
+  padding: 10px 20px;
+  background-color: #f2f2f2;
+  text-decoration: none;
+  color: #000;
+  border-radius: 5px;
+}
+
+.back-button:hover {
+  background-color: #ddd;
+}
+
+.error {
+  color: red;
+  text-align: center;
+  margin-bottom: 20px;
+}
