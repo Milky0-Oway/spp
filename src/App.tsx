@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import io, { Socket } from "socket.io-client";
 import AddTaskForm from "./components/AddTaskForm";
 import FilterForm from "./components/FilterForm";
 import TaskList from "./components/TaskList";
@@ -7,7 +8,9 @@ import LoginForm from "./components/LoginForm";
 import RegisterForm from "./components/RegisterForm";
 import { Task, Filters } from "./types";
 
-const API_BASE = "";
+const SOCKET_SERVER = "http://localhost:3000";
+
+let globalSocket: Socket | null = null;
 
 const App: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -19,242 +22,251 @@ const App: React.FC = () => {
   });
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [error, setError] = useState<string>("");
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [showLogin, setShowLogin] = useState<boolean>(true);
   const [showRegister, setShowRegister] = useState<boolean>(false);
+  const [isConnecting, setIsConnecting] = useState<boolean>(false);
+  const [token, setToken] = useState<string | null>(null);
+  const socketRef = useRef<Socket | null>(null);
 
+  // Подключение без аутентификации
   useEffect(() => {
-    if (!showLogin && !showRegister) {
-      loadTasks(filters);
-    }
-  }, [filters, showLogin, showRegister]);
+    connectSocket();
 
-  const loadTasks = async (filters: Filters) => {
-    try {
-      const params = new URLSearchParams(
-        Object.entries(filters).filter(([_, v]) => v) as [string, string][]
-      );
-      const response = await fetch(`/tasks?${params}`, {
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setShowLogin(true);
-        setShowRegister(false);
-        setError("Необходима аутентификация");
-        return;
+    return () => {
+      if (globalSocket) {
+        globalSocket.disconnect();
+        globalSocket = null;
       }
-      if (!response.ok) throw new Error("Ошибка загрузки задач");
-      const data: Task[] = await response.json();
-      setTasks(data);
-      setError("");
-    } catch (err) {
-      setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
-        setShowRegister(false);
-      }
+    };
+  }, []);
+
+  const connectSocket = (authToken?: string) => {
+    // Отключаем предыдущее соединение
+    if (globalSocket && globalSocket.connected) {
+      globalSocket.disconnect();
     }
+
+    setIsConnecting(true);
+
+    const options: any = {
+      transports: ["websocket", "polling"],
+    };
+
+    // Если есть токен, добавляем его для аутентификации
+    if (authToken) {
+      options.auth = { token: authToken };
+    }
+
+    globalSocket = io(SOCKET_SERVER, options);
+    socketRef.current = globalSocket;
+
+    globalSocket.on("connect", () => {
+      console.log("Connected to server");
+      setIsConnecting(false);
+      if (authToken) {
+        setIsAuthenticated(true);
+        loadTasks();
+      }
+    });
+
+    globalSocket.on("disconnect", () => {
+      console.log("Disconnected from server");
+      setIsAuthenticated(false);
+      setIsConnecting(false);
+    });
+
+    globalSocket.on("connect_error", (err) => {
+      console.error("Connection error:", err);
+      setError("Ошибка подключения к серверу: " + err.message);
+      setIsConnecting(false);
+    });
+
+    // Получаем cookie от сервера
+    globalSocket.on("setCookie", (data) => {
+      if (data.token) {
+        setCookie("token", data.token);
+        setToken(data.token);
+        // Переподключаемся с токеном для полной аутентификации
+        setTimeout(() => {
+          globalSocket?.disconnect();
+          connectSocket(data.token);
+        }, 100);
+      }
+    });
+
+    // Real-time обновления
+    globalSocket.on("taskCreated", (task: Task) => {
+      setTasks((prev) => [...prev, task]);
+    });
+
+    globalSocket.on("taskUpdated", (task: Task) => {
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? task : t)));
+      if (selectedTask?.id === task.id) {
+        setSelectedTask(task);
+      }
+    });
+
+    globalSocket.on("taskDeleted", (id: number) => {
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (selectedTask?.id === id) {
+        setSelectedTask(null);
+      }
+    });
   };
 
-  const handleAddTask = async (task: {
+  const setCookie = (name: string, value: string) => {
+    const expires = new Date();
+    expires.setTime(expires.getTime() + 24 * 60 * 60 * 1000); // 1 день
+    document.cookie = `${name}=${value};expires=${expires.toUTCString()};path=/;SameSite=Strict`;
+  };
+
+  const getTokenFromCookie = (): string | null => {
+    if (typeof document === "undefined") return null;
+    const cookies = document.cookie.split("; ");
+    const tokenCookie = cookies.find((row) => row.startsWith("token="));
+    return tokenCookie ? tokenCookie.split("=")[1] : null;
+  };
+
+  const loadTasks = () => {
+    if (!globalSocket?.connected || !isAuthenticated) return;
+
+    globalSocket.emit("getTasks", filters, (tasksList: Task[]) => {
+      setTasks(tasksList);
+      setError("");
+    });
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && !isConnecting) {
+      loadTasks();
+    }
+  }, [filters, isAuthenticated, isConnecting]);
+
+  const handleAddTask = (taskData: {
     title: string;
     description?: string;
     dueDate?: string;
   }) => {
-    try {
-      const response = await fetch(`/tasks`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(task),
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setShowLogin(true);
-        setShowRegister(false);
-        setError("Необходима аутентификация");
-        return;
-      }
-      if (!response.ok) throw new Error("Ошибка добавления задачи");
-      loadTasks(filters);
-    } catch (err) {
-      setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
-        setShowRegister(false);
-      }
+    if (!globalSocket?.connected || !isAuthenticated) {
+      setError("Требуется аутентификация");
+      return;
     }
+    globalSocket.emit("createTask", taskData, (result: any) => {
+      if (!result.success) {
+        setError(result.error);
+      }
+    });
   };
 
-  const handleUpdateTask = async (id: number, updates: Partial<Task>) => {
-    try {
-      const response = await fetch(`/tasks/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updates),
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setShowLogin(true);
-        setShowRegister(false);
-        setError("Необходима аутентификация");
-        return;
-      }
-      if (!response.ok) throw new Error("Ошибка обновления задачи");
-      loadTasks(filters);
-    } catch (err) {
-      setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
-        setShowRegister(false);
-      }
+  const handleUpdateTask = (id: number, updates: Partial<Task>) => {
+    if (!globalSocket?.connected || !isAuthenticated) {
+      setError("Требуется аутентификация");
+      return;
     }
+    globalSocket.emit("updateTask", { id, ...updates }, (result: any) => {
+      if (!result.success) {
+        setError(result.error);
+      }
+    });
   };
 
   const handleToggleFavorite = (id: number, isFavorite: boolean) => {
     handleUpdateTask(id, { isFavorite: !isFavorite });
   };
 
-  const handleDeleteTask = async (id: number) => {
+  const handleDeleteTask = (id: number) => {
     if (!window.confirm("Удалить задачу?")) return;
-    try {
-      const response = await fetch(`/tasks/${id}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setShowLogin(true);
-        setShowRegister(false);
-        setError("Необходима аутентификация");
-        return;
-      }
-      if (!response.ok) throw new Error("Ошибка удаления задачи");
-      loadTasks(filters);
-      if (selectedTask && selectedTask.id === id) setSelectedTask(null);
-    } catch (err) {
-      setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
-        setShowRegister(false);
-      }
+    if (!globalSocket?.connected || !isAuthenticated) {
+      setError("Требуется аутентификация");
+      return;
     }
+    globalSocket.emit("deleteTask", id, (result: any) => {
+      if (!result.success) {
+        setError(result.error);
+      }
+    });
   };
 
   const handleAttachFile = async (id: number, file: File) => {
     const formData = new FormData();
     formData.append("file", file);
+
     try {
-      const response = await fetch(`/tasks/${id}/attachments`, {
-        method: "POST",
-        body: formData,
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setShowLogin(true);
-        setShowRegister(false);
-        setError("Необходима аутентификация");
-        return;
-      }
-      if (!response.ok) throw new Error("Ошибка прикрепления файла");
-      loadTasks(filters);
-      if (selectedTask && selectedTask.id === id) {
-        const taskResponse = await fetch(`/tasks/${id}`, {
+      const response = await fetch(
+        `http://localhost:3000/tasks/${id}/attachments`,
+        {
+          method: "POST",
+          body: formData,
           credentials: "include",
-        });
-        if (taskResponse.ok) setSelectedTask(await taskResponse.json());
-      }
-    } catch (err) {
-      setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
-        setShowRegister(false);
-      }
-    }
-  };
+        }
+      );
 
-  const handleShowDetails = async (id: number) => {
-    try {
-      const response = await fetch(`/tasks/${id}`, { credentials: "include" });
       if (response.status === 401) {
+        setIsAuthenticated(false);
         setShowLogin(true);
-        setShowRegister(false);
         setError("Необходима аутентификация");
         return;
       }
-      if (!response.ok) throw new Error("Задача не найдена");
-      const task: Task = await response.json();
-      setSelectedTask(task);
+
+      if (!response.ok) throw new Error("Ошибка прикрепления файла");
     } catch (err) {
       setError((err as Error).message);
-      if ((err as Error).message.includes("401")) {
-        setShowLogin(true);
+    }
+  };
+
+  const handleShowDetails = (id: number) => {
+    if (!globalSocket?.connected || !isAuthenticated) {
+      setError("Требуется аутентификация");
+      return;
+    }
+    globalSocket.emit("getTask", id, (result: any) => {
+      if (result.success) {
+        setSelectedTask(result.task);
+      } else {
+        setError(result.error);
+      }
+    });
+  };
+
+  const handleLogin = (credentials: { username: string; password: string }) => {
+    setError("");
+    if (!globalSocket?.connected) {
+      setError("Нет подключения к серверу");
+      return;
+    }
+
+    globalSocket.emit("login", credentials, (result: any) => {
+      if (result.success) {
+        setShowLogin(false);
         setShowRegister(false);
+        // Аутентификация произойдет после переподключения с токеном
+      } else {
+        setError(result.error);
       }
-    }
+    });
   };
 
-  const handleLogin = async (credentials: {
+  const handleRegister = (credentials: {
     username: string;
     password: string;
   }) => {
-    try {
-      const response = await fetch(`/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(credentials),
-        credentials: "include",
-      });
-      if (response.status === 401) {
-        setError("Неверные учетные данные");
-        return;
-      }
-      if (!response.ok) throw new Error("Ошибка входа");
-      setShowLogin(false);
-      setShowRegister(false);
-      setError("");
-      loadTasks(filters);
-    } catch (err) {
-      setError((err as Error).message);
+    setError("");
+    if (!globalSocket?.connected) {
+      setError("Нет подключения к серверу");
+      return;
     }
-  };
 
-  const handleRegister = async (credentials: {
-    username: string;
-    password: string;
-  }) => {
-    try {
-      const response = await fetch(`/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(credentials),
-        credentials: "include",
-      });
-      if (response.status === 409) {
-        setError("Пользователь с таким именем уже существует");
-        return;
+    console.log("Register attempt with socket:", globalSocket.connected);
+    globalSocket.emit("register", credentials, (result: any) => {
+      if (result.success) {
+        setShowLogin(false);
+        setShowRegister(false);
+        // Аутентификация произойдет после переподключения с токеном
+      } else {
+        setError(result.error);
       }
-      if (!response.ok) throw new Error("Ошибка регистрации");
-      setShowLogin(false);
-      setShowRegister(false);
-      setError("");
-      loadTasks(filters);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      const response = await fetch(`/logout`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-      });
-      if (!response.ok) throw new Error("Ошибка при выходе");
-      setShowLogin(true);
-      setShowRegister(false);
-      setError("");
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    });
   };
 
   const toggleForm = () => {
@@ -263,10 +275,13 @@ const App: React.FC = () => {
     setError("");
   };
 
+  // Показываем формы входа/регистрации пока не авторизованы
   if (showLogin || showRegister) {
     return (
       <div>
         <h1>Система со списком задач</h1>
+        {isConnecting && <p>Подключение к серверу...</p>}
+        {!globalSocket?.connected && <p>Подключение к серверу...</p>}
         {showLogin && <LoginForm onLogin={handleLogin} error={error} />}
         {showRegister && (
           <RegisterForm onRegister={handleRegister} error={error} />
@@ -280,43 +295,60 @@ const App: React.FC = () => {
     );
   }
 
+  // Пока подключаемся или не авторизованы
+  if (isConnecting || !isAuthenticated) {
+    return (
+      <div>
+        <h1>Система со списком задач</h1>
+        {isConnecting && <p>Подключение к серверу...</p>}
+        {!isAuthenticated && (
+          <p>
+            Требуется аутентификация.{" "}
+            <button onClick={() => setShowLogin(true)}>Войти</button>
+          </p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          padding: "20px",
-        }}
-      >
-        <h1>Система со списком задач</h1>
-        <button onClick={handleLogout} style={{ height: "40px" }}>
-          Выйти
-        </button>
-      </div>
+      <h1>Система со списком задач</h1>
       <br />
       <br />
       <br />
       {error && <p className="error">{error}</p>}
-      {selectedTask ? (
-        <TaskDetails task={selectedTask} onBack={() => setSelectedTask(null)} />
-      ) : (
-        <>
-          <AddTaskForm onSubmit={handleAddTask} />
-          <br />
-          <br />
-          <br />
-          <h2 style={{ textAlign: "center" }}>Список задач</h2>
-          <FilterForm filters={filters} setFilters={setFilters} />
-          <TaskList
-            tasks={tasks}
-            onUpdate={handleUpdateTask}
-            onToggleFavorite={handleToggleFavorite}
-            onDelete={handleDeleteTask}
-            onAttachFile={handleAttachFile}
-            onShowDetails={handleShowDetails}
+      {globalSocket?.connected ? (
+        selectedTask ? (
+          <TaskDetails
+            task={selectedTask}
+            onBack={() => setSelectedTask(null)}
           />
-        </>
+        ) : (
+          <>
+            <AddTaskForm onSubmit={handleAddTask} />
+            <br />
+            <br />
+            <br />
+            <h2 style={{ textAlign: "center" }}>Список задач</h2>
+            <FilterForm filters={filters} setFilters={setFilters} />
+            <TaskList
+              tasks={tasks}
+              onUpdate={handleUpdateTask}
+              onToggleFavorite={handleToggleFavorite}
+              onDelete={handleDeleteTask}
+              onAttachFile={handleAttachFile}
+              onShowDetails={handleShowDetails}
+            />
+          </>
+        )
+      ) : (
+        <p>
+          Нет подключения к серверу.{" "}
+          <button onClick={() => window.location.reload()}>
+            Перезагрузить
+          </button>
+        </p>
       )}
     </div>
   );

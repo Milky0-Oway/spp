@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 
 interface LoginFormProps {
   onLogin: (credentials: { username: string; password: string }) => void;
@@ -6,12 +6,14 @@ interface LoginFormProps {
 }
 
 const LoginForm: React.FC<LoginFormProps> = ({ onLogin, error }) => {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onLogin({ username, password });
+    const formData = new FormData(e.currentTarget as HTMLFormElement);
+    const credentials = {
+      username: formData.get("username") as string,
+      password: formData.get("password") as string,
+    };
+    onLogin(credentials);
   };
 
   return (
@@ -29,8 +31,7 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLogin, error }) => {
         Логин:
         <input
           type="text"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
+          name="username"
           required
           style={{ marginBottom: "10px", padding: "8px" }}
         />
@@ -39,8 +40,7 @@ const LoginForm: React.FC<LoginFormProps> = ({ onLogin, error }) => {
         Пароль:
         <input
           type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          name="password"
           required
           style={{ marginBottom: "10px", padding: "8px" }}
         />
